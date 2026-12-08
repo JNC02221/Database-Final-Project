@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import AppShell from "@/components/app-shell";
 import { AdminTable, EmptyState, Field, LoadingState, Modal, Notice, PageHeading, Pagination, SearchBar, requestJson } from "@/components/admin-ui";
@@ -16,12 +17,22 @@ export default function AdminBooksPage() {
   const [input, setInput] = useState(""); const [query, setQuery] = useState(""); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(""); const [success, setSuccess] = useState(""); const [editing, setEditing] = useState<Book | null | undefined>(undefined);
   const [form, setForm] = useState<BookForm>(blank); const [saving, setSaving] = useState(false);
+  const pathname = usePathname();
   const load = useCallback(async () => {
     await Promise.resolve(); setLoading(true); setError("");
     try { const data = await requestJson<{ books: Book[]; total: number }>(`/api/admin/books?q=${encodeURIComponent(query)}&page=${page}&pageSize=${pageSize}`); setBooks(data.books); setTotal(data.total); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to load books"); } finally { setLoading(false); }
   }, [page, query]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+  useEffect(() => {
+    if (pathname !== "/admin/books") return;
+    const timer = window.setTimeout(() => {
+      setEditing(undefined);
+      setForm(blank);
+      setSaving(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [pathname]);
 
   function openAdd() { setForm(blank); setEditing(null); setError(""); }
   function openEdit(book: Book) { setForm(formFor(book)); setEditing(book); setError(""); }
@@ -47,7 +58,7 @@ export default function AdminBooksPage() {
   return <AppShell><PageHeading eyebrow="Administration" title="Books" description="Add titles, edit metadata, and manage copy counts." action={<button className="button-primary" onClick={openAdd}>Add book</button>} />
     {success && <Notice message={success} onClose={() => setSuccess("")} />}{error && <Notice message={error} kind="error" onClose={() => setError("")} />}
     <SearchBar value={input} onChange={setInput} onSubmit={(event) => { event.preventDefault(); setPage(1); setQuery(input.trim()); }} placeholder="Search title, author, or ISBN" />
-    {loading ? <LoadingState label="Loading books…" /> : books.length === 0 ? <EmptyState title="No books found" detail="Add a book or change the search." /> : <><AdminTable headings={["Book", "Category / Publisher", "Copies", "Actions"]}>{books.map((book) => <tr key={book.book_id} className="hover:bg-slate-50"><td className="table-cell"><p className="font-semibold text-slate-900">{book.title}</p><p className="text-slate-600">{book.authors}</p><p className="font-mono text-xs text-slate-400">{book.isbn}</p></td><td className="table-cell"><p>{book.category_name}</p><p className="text-slate-500">{book.publisher_name}</p></td><td className="table-cell"><p>{book.available_copies} available / {book.total_copies} total</p><div className="mt-2 flex gap-1"><button className="button-secondary px-2 py-1" onClick={() => void changeCopies(book, -1)} aria-label="Remove one copy">−</button><button className="button-secondary px-2 py-1" onClick={() => void changeCopies(book, 1)} aria-label="Add one copy">+</button></div></td><td className="table-cell"><div className="flex flex-wrap gap-2"><button className="button-secondary" onClick={() => openEdit(book)}>Edit</button><button className="button-danger" onClick={() => void remove(book)}>Delete</button></div></td></tr>)}</AdminTable><Pagination page={page} total={total} pageSize={pageSize} onPage={setPage} /></>}
+    {loading ? <LoadingState label="Loading books…" /> : books.length === 0 ? <EmptyState title="No books found" detail="Add a book or change the search." /> : <><AdminTable headings={["Book", "Category / Publisher", "Copies", "Actions"]}>{books.map((book) => <tr key={book.book_id} className="table-row"><td className="table-cell"><p className="font-semibold text-primary">{book.title}</p><p className="text-muted">{book.authors}</p><p className="font-mono text-xs text-subtle">{book.isbn}</p></td><td className="table-cell"><p>{book.category_name}</p><p className="text-subtle">{book.publisher_name}</p></td><td className="table-cell"><p>{book.available_copies} available / {book.total_copies} total</p><div className="mt-2 flex gap-1"><button className="button-secondary px-2 py-1" onClick={() => void changeCopies(book, -1)} aria-label="Remove one copy">−</button><button className="button-secondary px-2 py-1" onClick={() => void changeCopies(book, 1)} aria-label="Add one copy">+</button></div></td><td className="table-cell"><div className="flex flex-wrap gap-2"><button className="button-secondary" onClick={() => openEdit(book)}>Edit</button><button className="button-danger" onClick={() => void remove(book)}>Delete</button></div></td></tr>)}</AdminTable><Pagination page={page} total={total} pageSize={pageSize} onPage={setPage} /></>}
     {editing !== undefined && <Modal title={editing ? "Edit book" : "Add book"} onClose={() => setEditing(undefined)} wide><form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
       <Field label="ISBN"><input className="field-input" value={form.isbn} onChange={(e) => update("isbn", e.target.value)} required /></Field><Field label="Title"><input className="field-input" value={form.title} onChange={(e) => update("title", e.target.value)} required /></Field>
       <Field label="Authors (comma separated)"><input className="field-input" value={form.authors} onChange={(e) => update("authors", e.target.value)} required /></Field><Field label="Category"><input className="field-input" value={form.category} onChange={(e) => update("category", e.target.value)} required /></Field>
