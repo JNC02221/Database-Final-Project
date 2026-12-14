@@ -14,6 +14,7 @@ BEGIN
   DECLARE v_available_copies INT;
   DECLARE v_member_status VARCHAR(20);
   DECLARE v_active_loans INT DEFAULT 0;
+  DECLARE v_duplicate_loan INT DEFAULT 0;
   DECLARE v_unpaid_fines INT DEFAULT 0;
 
   DECLARE EXIT HANDLER FOR SQLEXCEPTION
@@ -69,6 +70,17 @@ BEGIN
   END IF;
 
   SELECT COUNT(*)
+    INTO v_duplicate_loan
+    FROM loans
+    WHERE user_id = p_user_id
+      AND book_id = p_book_id
+      AND return_date IS NULL;
+
+  IF v_duplicate_loan > 0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Member already has an active loan for this book.';
+  END IF;
+
+  SELECT COUNT(*)
     INTO v_unpaid_fines
     FROM fines AS f
     INNER JOIN loans AS l ON l.loan_id = f.loan_id
@@ -86,6 +98,12 @@ BEGIN
     SET available_copies = available_copies - 1
     WHERE book_id = p_book_id;
 
+  UPDATE reservations
+    SET status = 'FULFILLED', expires_on = NULL
+    WHERE user_id = p_user_id
+      AND book_id = p_book_id
+      AND status IN ('PENDING', 'READY');
+
   COMMIT;
 END$$
 
@@ -95,6 +113,8 @@ BEGIN
   DECLARE v_due_date DATE;
   DECLARE v_loan_status VARCHAR(20);
   DECLARE v_locked_book_id INT UNSIGNED;
+  DECLARE v_available_copies INT;
+  DECLARE v_reservation_id INT UNSIGNED DEFAULT NULL;
   DECLARE v_days_overdue INT DEFAULT 0;
 
   DECLARE EXIT HANDLER FOR SQLEXCEPTION
@@ -119,8 +139,8 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Loan has already been returned.';
   END IF;
 
-  SELECT book_id
-    INTO v_locked_book_id
+  SELECT book_id, available_copies
+    INTO v_locked_book_id, v_available_copies
     FROM books
     WHERE book_id = v_book_id
     FOR UPDATE;
@@ -132,6 +152,23 @@ BEGIN
   UPDATE books
     SET available_copies = available_copies + 1
     WHERE book_id = v_book_id;
+
+  IF v_available_copies = 0 THEN
+    SELECT reservation_id
+      INTO v_reservation_id
+      FROM reservations
+      WHERE book_id = v_book_id
+        AND status = 'PENDING'
+      ORDER BY reserved_on ASC, reservation_id ASC
+      LIMIT 1
+      FOR UPDATE;
+
+    IF v_reservation_id IS NOT NULL THEN
+      UPDATE reservations
+        SET status = 'READY', expires_on = DATE_ADD(NOW(), INTERVAL 3 DAY)
+        WHERE reservation_id = v_reservation_id;
+    END IF;
+  END IF;
 
   IF CURDATE() > v_due_date THEN
     SET v_days_overdue = DATEDIFF(CURDATE(), v_due_date);
