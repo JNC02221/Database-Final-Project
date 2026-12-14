@@ -46,7 +46,7 @@ export default function AdminBooksPage() {
   }
   async function changeCopies(book: Book, delta: number) {
     const next = book.total_copies + delta; if (next < 1) return;
-    try { await requestJson(`/api/admin/books/${book.book_id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload({ ...formFor(book), total_copies: String(next) })) }); setSuccess(`Copies updated for ${book.title}`); await load(); }
+    try { await requestJson(`/api/admin/books/${book.book_id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ total_copies: next }) }); setSuccess(`Copies updated for ${book.title}`); await load(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to update copies"); }
   }
   async function remove(book: Book) {

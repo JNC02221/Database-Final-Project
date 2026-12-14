@@ -12,20 +12,30 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try { await requireRole("ADMIN"); } catch (error) { return authErrorResponse(error); }
   const id = idFrom((await context.params).id); if (!id) return Response.json({ error: "Invalid book id" }, { status: 400 });
   let body: unknown; try { body = await request.json(); } catch { return Response.json({ error: "Invalid request body" }, { status: 400 }); }
-  const parsed = parseBookInput(body); if (!parsed.data) return Response.json({ error: parsed.error }, { status: 400 });
-  const book = parsed.data; const connection = await pool.getConnection();
+  const isTotalOnly = !!body && typeof body === "object" && Object.keys(body).length === 1 && "total_copies" in body;
+  const parsed = isTotalOnly ? null : parseBookInput(body);
+  const requestedTotal = isTotalOnly ? Number((body as { total_copies: unknown }).total_copies) : (parsed?.data?.total_copies ?? Number.NaN);
+  if (!Number.isInteger(requestedTotal) || requestedTotal < 1) return Response.json({ error: "Total copies must be at least 1" }, { status: 400 });
+  if (!isTotalOnly && !parsed?.data) return Response.json({ error: parsed?.error ?? "Invalid request body" }, { status: 400 });
+  const book = parsed?.data; const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
     const [locked] = await connection.execute<LockedBook[]>("SELECT total_copies, available_copies FROM books WHERE book_id = ? FOR UPDATE", [id]);
     if (!locked[0]) { await connection.rollback(); return Response.json({ error: "Book not found" }, { status: 404 }); }
-    const onLoan = locked[0].total_copies - locked[0].available_copies;
-    if (book.total_copies < onLoan) { await connection.rollback(); return Response.json({ error: `Total copies cannot be less than the ${onLoan} currently on loan` }, { status: 400 }); }
-    const available = book.total_copies - onLoan;
+    const [openLoans] = await connection.execute<CountRow[]>("SELECT COUNT(*) AS total FROM loans WHERE book_id = ? AND return_date IS NULL", [id]);
+    const onLoan = Number(openLoans[0]?.total ?? 0);
+    if (requestedTotal < onLoan) { await connection.rollback(); return Response.json({ error: `Total copies cannot be less than the ${onLoan} currently on loan` }, { status: 409 }); }
+    const available = requestedTotal - onLoan;
+    if (isTotalOnly) {
+      await connection.execute<ResultSetHeader>("UPDATE books SET total_copies = ?, available_copies = ? WHERE book_id = ?", [requestedTotal, available, id]);
+      await connection.commit(); return Response.json({ success: true });
+    }
+    if (!book) { await connection.rollback(); return Response.json({ error: "Invalid request body" }, { status: 400 }); }
     const categoryId = await findOrCreateNamed(connection, "categories", "category_id", book.category);
     const publisherId = await findOrCreateNamed(connection, "publishers", "publisher_id", book.publisher);
     await connection.execute<ResultSetHeader>(
       `UPDATE books SET isbn = ?, title = ?, publisher_id = ?, category_id = ?, edition = ?, publication_year = ?, language = ?, shelf_location = ?, total_copies = ?, available_copies = ? WHERE book_id = ?`,
-      [book.isbn, book.title, publisherId, categoryId, book.edition, book.publication_year, book.language, book.shelf_location, book.total_copies, available, id],
+      [book.isbn, book.title, publisherId, categoryId, book.edition, book.publication_year, book.language, book.shelf_location, requestedTotal, available, id],
     );
     await replaceBookAuthors(connection, id, book.authors); await connection.commit(); return Response.json({ success: true });
   } catch (error) {
